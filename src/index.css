@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --paper: #F5F3EE;
+    --surface: #FFFFFF;
+    --ink: #141413;
+    --muted: #6C6961;
+    --border: #E2DED4;
+    --accent: #D9381E;
+    --accent-soft: rgba(217, 56, 30, 0.1);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Helvetica Neue", sans-serif;
+  }
+}
+
+/* Precision Swiss Foundry Range Sliders */
+input[type="range"].foundry-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: #DCD8CE;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].foundry-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 2px;
+  background: #141413;
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 0.1s ease, background-color 0.12s ease;
+}
+
+input[type="range"].foundry-slider:hover::-webkit-slider-thumb,
+input[type="range"].foundry-slider:focus::-webkit-slider-thumb {
+  background: #D9381E;
+  transform: scale(1.12);
+}
+
+input[type="range"].foundry-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 2px;
+  background: #141413;
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 0.1s ease, background-color 0.12s ease;
+}
+
+/* Blueprint drafting grid */
+.drafting-grid {
+  background-color: #FAF9F6;
+  background-image:
+    linear-gradient(to right, rgba(20, 20, 19, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 20, 19, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D5D0C5;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B5AFA2;
+}
