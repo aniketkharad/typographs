@@ -29,6 +29,7 @@ import {
 } from './types/typography';
 
 function dnaToParams(dna: TypographicDNA, current: ConstructionParams): ConstructionParams {
+  const d = dna.ductus;
   return {
     ...current,
     weight: Math.max(26, Math.min(160, Math.round(dna.measuredWeight))),
@@ -37,10 +38,18 @@ function dnaToParams(dna: TypographicDNA, current: ConstructionParams): Construc
     penAngle: Math.max(-45, Math.min(45, Math.round(dna.measuredPenAngle))),
     slant: Math.max(-14, Math.min(22, dna.measuredSlant)),
     tension: Number(Math.max(1.5, Math.min(4.2, dna.measuredTension)).toFixed(2)),
+    waistShift: Number(Math.max(-0.14, Math.min(0.14, dna.measuredWaistShift)).toFixed(2)),
     serifLength: Math.max(0, Math.min(80, Math.round(dna.measuredSerifLength))),
     serifBracket: Number(Math.max(0, Math.min(1, dna.measuredSerifBracket)).toFixed(2)),
     terminalRound: Number(Math.max(0, Math.min(1, dna.measuredRoundness)).toFixed(2)),
     wobble: Number(Math.max(0, Math.min(1, dna.measuredWobble)).toFixed(2)),
+    pressureProfile: [...d.pressureProfile],
+    strokeTaper: Number(Math.max(-0.45, Math.min(0.95, d.strokeTaper)).toFixed(2)),
+    strokeBow: Number(Math.max(-0.8, Math.min(0.8, d.strokeBow)).toFixed(2)),
+    terminalFlick: Number(Math.max(0, Math.min(1, d.terminalFlick)).toFixed(2)),
+    strokeOvershoot: Number(Math.max(0, Math.min(1, d.strokeOvershoot)).toFixed(2)),
+    baselineBounce: Number(Math.max(0, Math.min(1, d.baselineBounce)).toFixed(2)),
+    wobbleFreq: Number(Math.max(0.5, Math.min(2.2, d.wobbleFreq)).toFixed(2)),
   };
 }
 
@@ -190,6 +199,7 @@ export function App() {
 
     // Derive friendly family name from preset
     const nameMap: Record<string, string> = {
+      'handwritten-a': 'HandwrittenPen',
       'serif-a': 'EditorialSketch',
       'brutalist-h': 'BrutalistSlab',
       'italic-r': 'BrushItalic',

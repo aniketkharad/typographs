@@ -97,7 +97,8 @@ export const ConstructionCanvas: React.FC<ConstructionCanvasProps> = ({
       }
     }
     const aspect = tracedData.sourceBBox.w / Math.max(1, tracedData.sourceBBox.h);
-    const w = h * aspect * params.width;
+    const relWidth = params.width / Math.max(0.45, tracedData.capturedWidth ?? 1.0);
+    const w = h * aspect * relWidth;
     return {
       x: glyph.leftSideBearing,
       y: yTop,

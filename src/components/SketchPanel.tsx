@@ -322,9 +322,14 @@ export const SketchPanel: React.FC<SketchPanelProps> = ({
               </span>
             </div>
 
-            <p className="text-xs font-semibold text-[#141413] leading-snug">
-              {dna.summary}
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#141413] leading-snug">
+                {dna.summary}
+              </p>
+              <span className="shrink-0 font-mono text-[9px] uppercase px-1.5 py-0.5 rounded bg-[#D9381E]/12 text-[#D9381E] font-semibold">
+                {dna.ductus.gestureTag}
+              </span>
+            </div>
 
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[10px] pt-0.5">
               <div className="flex justify-between border-b border-[#ECE9E0] pb-1">
@@ -345,18 +350,71 @@ export const SketchPanel: React.FC<SketchPanelProps> = ({
                 <span className="text-[#848076]">Width</span>
                 <span className="text-[#141413] font-semibold">{dna.measuredWidth}×</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between border-b border-[#ECE9E0] pb-1">
                 <span className="text-[#848076]">Serifs</span>
                 <span className="text-[#141413] font-semibold">
                   {dna.measuredSerifLength > 6 ? `${dna.measuredSerifLength}u` : 'None'}
                 </span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between border-b border-[#ECE9E0] pb-1">
                 <span className="text-[#848076]">Wobble</span>
                 <span className="text-[#141413] font-semibold">
                   {Math.round(dna.measuredWobble * 100)}%
                 </span>
               </div>
+              <div className="flex justify-between">
+                <span className="text-[#848076]">Spine Bow</span>
+                <span className="text-[#141413] font-semibold">
+                  {dna.ductus.strokeBow >= 0 ? '+' : ''}
+                  {Math.round(dna.ductus.strokeBow * 100)}%
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#848076]">Tip Taper</span>
+                <span className="text-[#141413] font-semibold">
+                  {dna.ductus.strokeTaper > 0.05
+                    ? `${Math.round(dna.ductus.strokeTaper * 100)}%`
+                    : dna.ductus.strokeTaper < -0.05
+                    ? `Dwell ${Math.round(Math.abs(dna.ductus.strokeTaper) * 100)}%`
+                    : 'Flat'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#848076]">Flick</span>
+                <span className="text-[#141413] font-semibold">
+                  {Math.round(dna.ductus.terminalFlick * 100)}%
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#848076]">Overshoot</span>
+                <span className="text-[#141413] font-semibold">
+                  {Math.round(dna.ductus.strokeOvershoot * 100)}%
+                </span>
+              </div>
+            </div>
+
+            {/* Medial-Axis Stroke Pressure Profile Sparkline */}
+            <div className="rounded bg-[#FFFFFF] border border-[#E6E2D8] px-2 py-1.5 space-y-1">
+              <div className="flex items-center justify-between font-mono text-[9px] text-[#848076]">
+                <span>STROKE PRESSURE PROFILE</span>
+                <span>ENTRY → EXIT</span>
+              </div>
+              <svg viewBox="0 0 180 28" className="w-full h-7 overflow-visible">
+                <line x1="0" y1="14" x2="180" y2="14" stroke="#E6E2D8" strokeWidth="1" strokeDasharray="3 3" />
+                {(() => {
+                  const prof = dna.ductus.pressureProfile;
+                  const ptsTop: string[] = [];
+                  const ptsBot: string[] = [];
+                  for (let i = 0; i < prof.length; i++) {
+                    const x = (i / Math.max(1, prof.length - 1)) * 180;
+                    const halfH = Math.max(2, Math.min(12, prof[i] * 8.5));
+                    ptsTop.push(`${x.toFixed(1)},${(14 - halfH).toFixed(1)}`);
+                    ptsBot.unshift(`${x.toFixed(1)},${(14 + halfH).toFixed(1)}`);
+                  }
+                  const poly = `M ${ptsTop.join(' L ')} L ${ptsBot.join(' L ')} Z`;
+                  return <path d={poly} fill="#141413" fillOpacity="0.82" stroke="#D9381E" strokeWidth="0.9" />;
+                })()}
+              </svg>
             </div>
 
             <button

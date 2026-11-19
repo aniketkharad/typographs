@@ -256,10 +256,247 @@ function buildSerifPolygon(
   return [ensureClosedRing(pts)];
 }
 
+/** Deterministic hash in [-1, 1] for repeatable organic handwriting variation */
+function detHash(i: number, seed: number): number {
+  let x = Math.imul(i ^ seed, 0x27d4eb2d);
+  x = Math.imul(x ^ (x >>> 15), 0x85ebca6b);
+  x ^= x >>> 13;
+  return ((x >>> 0) / 4294967295) * 2 - 1;
+}
+
+/** Linearly sample a normalized stroke pressure profile at arclength fraction t in [0, 1] */
+function samplePressureProfile(profile: number[] | undefined, t: number): number {
+  if (!profile || profile.length === 0) return 1.0;
+  if (profile.length === 1) return Math.max(0.4, Math.min(1.4, profile[0]));
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (profile.length - 1);
+  const idx = Math.floor(scaled);
+  const next = Math.min(profile.length - 1, idx + 1);
+  const frac = scaled - idx;
+  return profile[idx] * (1 - frac) + profile[next] * frac;
+}
+
+/** Compute combined pressure/taper width multiplier along a stroke at t in [0, 1] */
+function computePressureMultiplier(
+  t: number,
+  closed: boolean,
+  params: ConstructionParams,
+  strokeSeed: number
+): number {
+  const fidelity = params.ductusFidelity ?? 1;
+  const taper = (params.strokeTaper ?? 0) * fidelity;
+
+  if (closed) {
+    // Closed loops (O, o, 0) need seamless periodic modulation at t=0 === t=1
+    const phase = detHash(5, strokeSeed) * Math.PI;
+    const mod = Math.sin(t * Math.PI * 2 + phase) * Math.abs(taper) * 0.14;
+    return Math.max(0.75, Math.min(1.25, 1 + mod));
+  }
+
+  // Blend specimen's extracted medial-axis pressure curve with neutral 1.0 by fidelity
+  const rawProf = samplePressureProfile(params.pressureProfile, t);
+  const profMul = 1 + (rawProf - 1) * fidelity * 0.72;
+
+  // Analytical tip taper (>0 = sharp brush taper, <0 = marker ink dwell bulb)
+  let taperMul = 1.0;
+  if (Math.abs(taper) > 0.01) {
+    const tipZone = 0.24;
+    const edgeDist = Math.min(t, 1 - t);
+    const tipBlend = edgeDist < tipZone ? 1 - edgeDist / tipZone : 0;
+    const smoothTip = tipBlend * tipBlend * (3 - 2 * tipBlend);
+    if (taper > 0) {
+      const midSwell = Math.sin(t * Math.PI) * taper * 0.1;
+      taperMul = 1 + midSwell - smoothTip * taper * 0.56;
+    } else {
+      taperMul = 1 + smoothTip * Math.abs(taper) * 0.34;
+    }
+  }
+
+  return Math.max(0.36, Math.min(1.42, profMul * taperMul));
+}
+
+/**
+ * Transform a parametric SkeletonStroke with extracted Handwriting Ductus:
+ * - Natural spine bow / flex on straight stems & bars
+ * - Entry lead-in & exit flick curves on open terminals
+ * - Organic stroke overshoot past junctions
+ */
+export function applyDuctusToStroke(
+  stroke: SkeletonStroke,
+  params: ConstructionParams,
+  strokeSeed: number
+): SkeletonStroke {
+  const fidelity = params.ductusFidelity ?? 1;
+  const bow = (params.strokeBow ?? 0) * fidelity;
+  const flick = (params.terminalFlick ?? 0) * fidelity;
+  const overshoot = (params.strokeOvershoot ?? 0) * fidelity;
+
+  if (
+    stroke.points.length < 2 ||
+    (Math.abs(bow) < 0.015 && flick < 0.015 && overshoot < 0.015)
+  ) {
+    return stroke;
+  }
+
+  const basePts = cleanRing(stroke.points, 0.4);
+  if (basePts.length < 2) return stroke;
+
+  // Measure arclength & chord
+  const cum: number[] = [0];
+  for (let i = 1; i < basePts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(basePts[i][0] - basePts[i - 1][0], basePts[i][1] - basePts[i - 1][1]));
+  }
+  const totalArc = cum[cum.length - 1];
+  if (totalArc < 35) return stroke; // Leave tiny punctuation dots untouched
+
+  // Closed loops (O, o, 0): subtle organic hand asymmetry without breaking closure
+  if (stroke.closed) {
+    if (Math.abs(bow) < 0.04) return stroke;
+    let cx = 0;
+    let cy = 0;
+    for (const [x, y] of basePts) {
+      cx += x;
+      cy += y;
+    }
+    cx /= basePts.length;
+    cy /= basePts.length;
+    const phase = detHash(11, strokeSeed) * Math.PI;
+    const amp = Math.min(0.065, Math.abs(bow) * 0.075);
+    const pts: Vec2[] = basePts.map(([x, y], idx) => {
+      const a = (idx / basePts.length) * Math.PI * 2;
+      const rScale = 1 + Math.sin(a * 2 + phase) * amp + Math.cos(a * 3 - phase) * amp * 0.45;
+      return [cx + (x - cx) * rScale, cy + (y - cy) * rScale];
+    });
+    return { ...stroke, points: pts };
+  }
+
+  // Open stroke: resample to enough vertices for smooth bowing & flicking
+  const targetSteps = Math.max(basePts.length - 1, Math.min(36, Math.ceil(totalArc / 24)));
+  const resampled: Vec2[] = [];
+  let seg = 0;
+  for (let k = 0; k <= targetSteps; k++) {
+    const target = (k / targetSteps) * totalArc;
+    while (seg < cum.length - 2 && cum[seg + 1] < target) seg++;
+    const span = cum[seg + 1] - cum[seg];
+    const frac = span > 1e-6 ? (target - cum[seg]) / span : 0;
+    resampled.push([
+      basePts[seg][0] + (basePts[seg + 1][0] - basePts[seg][0]) * frac,
+      basePts[seg][1] + (basePts[seg + 1][1] - basePts[seg][1]) * frac,
+    ]);
+  }
+
+  // 1. Stroke crossing / overshoot past junctions
+  if (overshoot > 0.02 && totalArc > 85) {
+    const n = resampled.length;
+    const extBase = Math.min(totalArc * 0.12, params.weight * 0.36 * overshoot);
+    const extStart = extBase * (0.55 + (detHash(3, strokeSeed) + 1) * 0.35);
+    const extEnd = extBase * (0.55 + (detHash(7, strokeSeed) + 1) * 0.35);
+
+    // Tangent at start pointing outward
+    const sdx = resampled[0][0] - resampled[1][0];
+    const sdy = resampled[0][1] - resampled[1][1];
+    const sl = Math.hypot(sdx, sdy) || 1;
+    // Tangent at end pointing outward
+    const edx = resampled[n - 1][0] - resampled[n - 2][0];
+    const edy = resampled[n - 1][1] - resampled[n - 2][1];
+    const el = Math.hypot(edx, edy) || 1;
+
+    resampled.unshift([
+      resampled[0][0] + (sdx / sl) * extStart,
+      resampled[0][1] + (sdy / sl) * extStart,
+    ]);
+    resampled.push([
+      resampled[resampled.length - 1][0] + (edx / el) * extEnd,
+      resampled[resampled.length - 1][1] + (edy / el) * extEnd,
+    ]);
+  }
+
+  // 2. Spine bow + asymmetric S-flex + terminal flicks
+  const p0 = resampled[0];
+  const p1 = resampled[resampled.length - 1];
+  const chordDx = p1[0] - p0[0];
+  const chordDy = p1[1] - p0[1];
+  const chordLen = Math.hypot(chordDx, chordDy);
+  const straightness = chordLen / Math.max(1, totalArc);
+
+  // Straight stems & bars get full bow; already-curved arcs get gentle organic modulation
+  const bowWeight = straightness > 0.86 ? 1.0 : 0.32;
+  const bowVar = 0.72 + (detHash(13, strokeSeed) + 1) * 0.28;
+  const sFlexDir = detHash(17, strokeSeed) >= 0 ? 1 : -1;
+  const bowAmp = Math.min(54, Math.max(chordLen, 120) * 0.062 * bow * bowWeight * bowVar);
+
+  // Chord unit normal (oriented consistently so vertical stems bow coherently)
+  let cNx = chordLen > 1e-3 ? -chordDy / chordLen : 1;
+  let cNy = chordLen > 1e-3 ? chordDx / chordLen : 0;
+  if (Math.abs(chordDy) >= Math.abs(chordDx) && cNx < 0) {
+    cNx = -cNx;
+    cNy = -cNy;
+  } else if (Math.abs(chordDx) > Math.abs(chordDy) && cNy < 0) {
+    cNx = -cNx;
+    cNy = -cNy;
+  }
+
+  // Dampen flick slightly when prominent architectural serifs are active
+  const serifDamp = params.serifLength > 35 ? 0.35 : params.serifLength > 15 ? 0.65 : 1.0;
+  const flickAmp =
+    totalArc > 95 ? Math.min(44, params.weight * 0.46 * flick * serifDamp) : 0;
+  const entryFlickSign = detHash(23, strokeSeed) >= 0 ? 1 : -1;
+
+  const n = resampled.length;
+  const deformed: Vec2[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    let x = resampled[i][0];
+    let y = resampled[i][1];
+
+    // Spine bow + subtle human wrist inflection
+    if (Math.abs(bowAmp) > 0.2) {
+      const arch = Math.sin(t * Math.PI);
+      const sFlex = Math.sin(t * Math.PI * 2) * 0.22 * sFlexDir;
+      const d = (arch + sFlex) * bowAmp;
+      x += cNx * d;
+      y += cNy * d;
+    }
+
+    // Entry lead-in hook (t in [0, 0.16]) & exit pen lift-off flick (t in [0.82, 1.0])
+    if (flickAmp > 0.3) {
+      const prev = resampled[Math.max(0, i - 1)];
+      const next = resampled[Math.min(n - 1, i + 1)];
+      let tx = next[0] - prev[0];
+      let ty = next[1] - prev[1];
+      const tl = Math.hypot(tx, ty) || 1;
+      tx /= tl;
+      ty /= tl;
+      const nx = -ty;
+      const ny = tx;
+
+      if (t < 0.16) {
+        const u = 1 - t / 0.16;
+        const kick = u * u * flickAmp * 0.65 * entryFlickSign;
+        x += nx * kick;
+        y += ny * kick;
+      } else if (t > 0.82) {
+        const u = (t - 0.82) / 0.18;
+        // Favor slight rightward/upward lift-off flick at bottom/end of strokes
+        const flickSign = nx >= -0.15 ? 1 : -1;
+        const kick = u * u * flickAmp * flickSign;
+        x += nx * kick + tx * (u * u * flickAmp * 0.35);
+        y += ny * kick + ty * (u * u * flickAmp * 0.35);
+      }
+    }
+
+    deformed.push([x, y]);
+  }
+
+  return { ...stroke, points: deformed };
+}
+
 /** Expand a single SkeletonStroke into one or more polygons (body + optional serifs) */
 export function expandStroke(
   stroke: SkeletonStroke,
-  params: ConstructionParams
+  params: ConstructionParams,
+  strokeSeed = 1
 ): Poly[] {
   const rawPts = cleanRing(stroke.points, 0.5);
   if (rawPts.length < 2) return [];
@@ -271,6 +508,13 @@ export function expandStroke(
     stroke.cap === 'round' ? 1 : stroke.cap === 'butt' ? 0 : params.terminalRound;
 
   const n = rawPts.length;
+  // Precompute normalized arclength fraction t in [0, 1] for pressure/taper modulation
+  const cumArc = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    cumArc[i] = cumArc[i - 1] + Math.hypot(rawPts[i][0] - rawPts[i - 1][0], rawPts[i][1] - rawPts[i - 1][1]);
+  }
+  const totalArc = Math.max(1e-4, cumArc[n - 1]);
+
   const leftPts: Vec2[] = [];
   const rightPts: Vec2[] = [];
 
@@ -331,7 +575,12 @@ export function expandStroke(
 
     const nx = -ty;
     const ny = tx;
-    const hw = directionalHalfWidth(nx, ny, baseHalfW, contrast, penAngleRad) * miterScale;
+    const t = cumArc[i] / totalArc;
+    const pressureMul = computePressureMultiplier(t, !!stroke.closed, params, strokeSeed);
+    const hw = Math.max(
+      4.5,
+      directionalHalfWidth(nx, ny, baseHalfW, contrast, penAngleRad) * pressureMul * miterScale
+    );
 
     leftPts.push([curr[0] + nx * hw, curr[1] + ny * hw]);
     rightPts.push([curr[0] - nx * hw, curr[1] - ny * hw]);
@@ -357,6 +606,7 @@ export function expandStroke(
 
   // Open stroke: stitch left -> end cap -> right (reversed) -> start cap
   const body: Ring = [...leftPts];
+  const effTaper = Math.max(0, (params.strokeTaper ?? 0) * (params.ductusFidelity ?? 1));
 
   // End cap
   const pEnd = rawPts[n - 1];
@@ -368,12 +618,16 @@ export function expandStroke(
   endTy /= endL;
   const endNx = -endTy;
   const endNy = endTx;
-  const endHW = directionalHalfWidth(endNx, endNy, baseHalfW, contrast, penAngleRad);
+  const endPressure = computePressureMultiplier(1, false, params, strokeSeed);
+  const endHW = Math.max(
+    4.5,
+    directionalHalfWidth(endNx, endNy, baseHalfW, contrast, penAngleRad) * endPressure
+  );
 
-  if (roundness > 0.04 && (!stroke.endSerif || stroke.endSerif === 'none' || params.serifLength < 2)) {
+  const endCapRound = Math.max(roundness, effTaper * 0.75);
+  if (endCapRound > 0.04 && (!stroke.endSerif || stroke.endSerif === 'none' || params.serifLength < 2)) {
     const capSteps = 7;
-    const baseAngle = Math.atan2(endNy, endNx);
-    const capDepth = endHW * roundness;
+    const capDepth = endHW * (roundness + effTaper * 0.85);
     for (let k = 1; k < capSteps; k++) {
       const phi = (k / capSteps) * Math.PI; // 0 to PI from left to right around tip
       const along = Math.sin(phi) * capDepth;
@@ -383,7 +637,6 @@ export function expandStroke(
         pEnd[1] + endTy * along + endNy * across,
       ]);
     }
-    void baseAngle;
   }
 
   for (let i = rightPts.length - 1; i >= 0; i--) {
@@ -400,11 +653,16 @@ export function expandStroke(
   startTy /= startL;
   const startNx = -startTy;
   const startNy = startTx;
-  const startHW = directionalHalfWidth(startNx, startNy, baseHalfW, contrast, penAngleRad);
+  const startPressure = computePressureMultiplier(0, false, params, strokeSeed);
+  const startHW = Math.max(
+    4.5,
+    directionalHalfWidth(startNx, startNy, baseHalfW, contrast, penAngleRad) * startPressure
+  );
 
-  if (roundness > 0.04 && (!stroke.startSerif || stroke.startSerif === 'none' || params.serifLength < 2)) {
+  const startCapRound = Math.max(roundness, effTaper * 0.75);
+  if (startCapRound > 0.04 && (!stroke.startSerif || stroke.startSerif === 'none' || params.serifLength < 2)) {
     const capSteps = 7;
-    const capDepth = startHW * roundness;
+    const capDepth = startHW * (roundness + effTaper * 0.85);
     for (let k = 1; k < capSteps; k++) {
       const phi = (k / capSteps) * Math.PI;
       const along = Math.sin(phi) * capDepth;
@@ -490,12 +748,17 @@ function smoothNoise1D(t: number, seed: number): number {
 }
 
 /** Subdivide long segments and apply deterministic organic wobble along normals */
-function applyOrganicWobble(ring: Ring, wobble: number, seed: number): Ring {
+function applyOrganicWobble(
+  ring: Ring,
+  wobble: number,
+  seed: number,
+  wobbleFreq = 1.0
+): Ring {
   if (wobble < 0.01 || ring.length < 3) return ring;
 
   // Subdivide long edges so wobble looks hand-inked rather than jagged polygons
   const subdivided: Ring = [];
-  const maxStep = 26;
+  const maxStep = Math.max(16, Math.round(26 / Math.max(0.7, wobbleFreq)));
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];
     const b = ring[(i + 1) % ring.length];
@@ -508,6 +771,8 @@ function applyOrganicWobble(ring: Ring, wobble: number, seed: number): Ring {
   }
 
   const amp = wobble * 12;
+  const f1 = 0.018 * Math.max(0.5, Math.min(2.2, wobbleFreq));
+  const f2 = 0.052 * Math.max(0.5, Math.min(2.2, wobbleFreq));
   const out: Ring = [];
   const n = subdivided.length;
   let arc = 0;
@@ -526,12 +791,52 @@ function applyOrganicWobble(ring: Ring, wobble: number, seed: number): Ring {
     const nx = -ty;
     const ny = tx;
 
-    const n1 = smoothNoise1D(arc * 0.018, seed);
-    const n2 = smoothNoise1D(arc * 0.052, seed + 137) * 0.45;
+    const n1 = smoothNoise1D(arc * f1, seed);
+    const n2 = smoothNoise1D(arc * f2, seed + 137) * 0.45;
     const disp = (n1 + n2) * amp;
     out.push([curr[0] + nx * disp, curr[1] + ny * disp]);
   }
   return out;
+}
+
+/**
+ * Apply deterministic per-glyph handwriting rhythm:
+ * subtle baseline bounce, micro-tilt rotation, and gentle vertical breathing
+ * so words flow like human handwriting rather than sitting on a rigid steel grid.
+ */
+export function applyHandwritingRhythm(
+  multiPoly: MultiPoly,
+  skeleton: SkeletonStroke[],
+  params: ConstructionParams,
+  charSeed: number,
+  dampen = 1.0
+): { multiPoly: MultiPoly; skeleton: SkeletonStroke[] } {
+  const bounce = (params.baselineBounce ?? 0) * (params.ductusFidelity ?? 1) * dampen;
+  if (bounce < 0.02 || multiPoly.length === 0) {
+    return { multiPoly, skeleton };
+  }
+
+  const bbox = computeMultiPolyBBox(multiPoly);
+  const cx = (bbox.xMin + bbox.xMax) * 0.5;
+  const cy = (bbox.yMin + bbox.yMax) * 0.5;
+
+  const dy = detHash(101, charSeed) * 20 * bounce;
+  const rotDeg = detHash(211, charSeed) * 2.8 * bounce;
+  const scaleY = 1 + detHash(307, charSeed) * 0.036 * bounce;
+  const rad = rotDeg * DEG2RAD;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+
+  const xform = ([x, y]: Vec2): Vec2 => {
+    const dx = x - cx;
+    const ry = (y - cy) * scaleY;
+    return [cx + dx * c - ry * s, cy + dx * s + ry * c + dy];
+  };
+
+  return {
+    multiPoly: multiPoly.map((poly) => poly.map((ring) => ring.map(xform))),
+    skeleton: skeleton.map((st) => ({ ...st, points: st.points.map(xform) })),
+  };
 }
 
 /** Apply slant/italic shear around baseline (y=0) */
@@ -584,7 +889,12 @@ export function unionAndFinalize(
       if (ring.length < 3) continue;
 
       if (params.wobble > 0.01) {
-        ring = applyOrganicWobble(ring, params.wobble, seed * 31 + pIdx * 7 + rIdx);
+        ring = applyOrganicWobble(
+          ring,
+          params.wobble,
+          seed * 31 + pIdx * 7 + rIdx,
+          params.wobbleFreq ?? 1.0
+        );
       }
 
       const area = ringSignedArea(ring);

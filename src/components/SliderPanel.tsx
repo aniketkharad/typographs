@@ -123,11 +123,19 @@ const STYLE_PRESETS: Array<{ label: string; patch: Partial<ConstructionParams> }
       penAngle: 26,
       slant: 9,
       tension: 2.15,
-      serifLength: 18,
-      serifBracket: 0.8,
+      serifLength: 0,
+      serifBracket: 0.7,
       terminalRound: 0.65,
       inkTrap: 0.0,
-      wobble: 0.52,
+      wobble: 0.36,
+      ductusFidelity: 1.0,
+      pressureProfile: [0.58, 0.86, 1.04, 1.1, 1.06, 1.0, 0.9, 0.72, 0.48],
+      strokeTaper: 0.55,
+      strokeBow: 0.34,
+      terminalFlick: 0.44,
+      strokeOvershoot: 0.4,
+      baselineBounce: 0.48,
+      wobbleFreq: 1.15,
     },
   },
 ];
@@ -387,14 +395,14 @@ export const SliderPanel: React.FC<SliderPanelProps> = ({
           )}
         </div>
 
-        {/* Section 4: Organic Sketch Fidelity & Spacing */}
+        {/* Section 4: Handwriting Ductus, Organic Sketch Fidelity & Spacing */}
         <div>
           <button
             onClick={() => toggle('organic')}
             className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[#FAF9F6] cursor-pointer"
           >
             <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[#141413]">
-              04 · Organic & Spacing
+              04 · Handwriting Ductus & Organic
             </span>
             {openSections.organic ? (
               <ChevronDown className="w-3.5 h-3.5 text-[#848076]" />
@@ -404,6 +412,66 @@ export const SliderPanel: React.FC<SliderPanelProps> = ({
           </button>
           {openSections.organic && (
             <div className="px-3.5 pb-4 space-y-3">
+              <SliderRow
+                label="Specimen Ductus Transfer"
+                value={params.ductusFidelity}
+                min={0}
+                max={1}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => set('ductusFidelity', v)}
+              />
+              <SliderRow
+                label="Stroke Taper / Dwell"
+                value={params.strokeTaper}
+                min={-0.45}
+                max={0.95}
+                step={0.05}
+                format={(v) =>
+                  v > 0.03
+                    ? `Taper ${Math.round(v * 100)}%`
+                    : v < -0.03
+                    ? `Dwell ${Math.round(Math.abs(v) * 100)}%`
+                    : 'Flat'
+                }
+                onChange={(v) => set('strokeTaper', v)}
+              />
+              <SliderRow
+                label="Spine Bow / Flex"
+                value={params.strokeBow}
+                min={-0.75}
+                max={0.75}
+                step={0.05}
+                format={(v) => `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%`}
+                onChange={(v) => set('strokeBow', v)}
+              />
+              <SliderRow
+                label="Terminal Flick / Hook"
+                value={params.terminalFlick}
+                min={0}
+                max={1}
+                step={0.04}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => set('terminalFlick', v)}
+              />
+              <SliderRow
+                label="Junction Overshoot"
+                value={params.strokeOvershoot}
+                min={0}
+                max={1}
+                step={0.04}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => set('strokeOvershoot', v)}
+              />
+              <SliderRow
+                label="Baseline Rhythm / Bounce"
+                value={params.baselineBounce}
+                min={0}
+                max={1}
+                step={0.04}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => set('baselineBounce', v)}
+              />
               <SliderRow
                 label="Hand-Inked Wobble"
                 value={params.wobble}

@@ -66,6 +66,107 @@ function drawOrganicStroke(
   }
 }
 
+/** Draw a pressure-tapered, curved brush/pen stroke along a polyline */
+function drawTaperedBrushStroke(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number]>,
+  maxWidth: number,
+  entryScale = 0.4,
+  exitScale = 0.3,
+  wobbleAmp = 1.6,
+  seed = 1
+) {
+  ctx.fillStyle = '#181715';
+  let s = seed * 9973;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return (s / 2147483647) * 2 - 1;
+  };
+
+  // Compute total length for smooth pressure curve along the entire stroke
+  let totalLen = 0;
+  const segLens: number[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    segLens.push(l);
+    totalLen += l;
+  }
+
+  let accLen = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[i + 1];
+    const dist = segLens[i];
+    const steps = Math.max(4, Math.ceil(dist / 2.0));
+    for (let k = 0; k <= steps; k++) {
+      const f = k / steps;
+      const t = (accLen + dist * f) / Math.max(1, totalLen);
+      // Smooth entry -> swell -> exit taper envelope
+      let env = 1.0;
+      if (t < 0.25) {
+        const u = t / 0.25;
+        env = entryScale + (1 - entryScale) * (u * u * (3 - 2 * u));
+      } else if (t > 0.72) {
+        const u = (1 - t) / 0.28;
+        env = exitScale + (1 - exitScale) * (u * u * (3 - 2 * u));
+      } else {
+        env = 1.0 + Math.sin(((t - 0.25) / 0.47) * Math.PI) * 0.1;
+      }
+
+      const x = x0 + (x1 - x0) * f + rand() * wobbleAmp;
+      const y = y0 + (y1 - y0) * f + rand() * wobbleAmp;
+      const r = maxWidth * 0.5 * env * (0.95 + rand() * 0.06);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(2.0, r), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    accLen += dist;
+  }
+}
+
+function makeHandwrittenPenA(): string {
+  const w = 480;
+  const h = 480;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  drawPaperBackground(ctx, w, h);
+
+  // Bowed left upstroke with slight entry curve & tapered tips
+  const leftLeg: Array<[number, number]> = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    const x = 104 + t * 158 - Math.sin(t * Math.PI) * 20;
+    const y = 392 - t * 304;
+    leftLeg.push([x, y]);
+  }
+  drawTaperedBrushStroke(ctx, leftLeg, 32, 0.38, 0.45, 1.5, 101);
+
+  // Expressive right downstroke with natural bow & lift-off exit flick
+  const rightLeg: Array<[number, number]> = [];
+  for (let i = 0; i <= 26; i++) {
+    const t = i / 26;
+    const flick = t > 0.84 ? Math.pow((t - 0.84) / 0.16, 2) * 32 : 0;
+    const x = 258 + t * 94 + Math.sin(t * Math.PI) * 18 + flick;
+    const y = 88 + t * 302 - flick * 0.35;
+    rightLeg.push([x, y]);
+  }
+  drawTaperedBrushStroke(ctx, rightLeg, 46, 0.46, 0.32, 1.8, 211);
+
+  // Arched, overshooting handwritten crossbar (extends cleanly past both legs!)
+  const crossbar: Array<[number, number]> = [];
+  for (let i = 0; i <= 22; i++) {
+    const t = i / 22;
+    const x = 108 + t * 282;
+    const y = 278 - Math.sin(t * Math.PI) * 18 - t * 24;
+    crossbar.push([x, y]);
+  }
+  drawTaperedBrushStroke(ctx, crossbar, 26, 0.4, 0.28, 1.4, 307);
+
+  return canvas.toDataURL('image/png');
+}
+
 function makeCalligraphicSerifA(): string {
   const w = 480;
   const h = 480;
@@ -228,6 +329,15 @@ function makeAlphabetSheetAZ(): string {
 }
 
 export const SAMPLE_SKETCHES: SampleSketchPreset[] = [
+  {
+    id: 'handwritten-a',
+    label: 'Handwritten Brush "A"',
+    subtitle: 'Tapered pen pressure · Bowed stems & crossbar overshoot',
+    mode: 'single',
+    seedChar: 'A',
+    sheetMapping: 'A',
+    generateDataUrl: makeHandwrittenPenA,
+  },
   {
     id: 'serif-a',
     label: 'Editorial Serif "A"',

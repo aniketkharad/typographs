@@ -1,3 +1,39 @@
+/** Extracted pressure, curvature & gesture signature of a handwritten specimen */
+export interface HandwritingDuctus {
+  /** Normalized 9-point stroke pressure curve from entry (t=0) to exit (t=1); 1.0 = median thickness */
+  pressureProfile: number[];
+  /** Tip thickness modulation (-0.45 = marker dwell bulb, 0 = flat, +0.95 = sharp brush taper) */
+  strokeTaper: number;
+  /** Signed spine bowing/curvature of straight stems & bars (-0.8 to +0.8) */
+  strokeBow: number;
+  /** Entry/exit terminal hook & flick curvature (0 to 1.0) */
+  terminalFlick: number;
+  /** How far open strokes overshoot past junctions/intersections (0 to 1.0) */
+  strokeOvershoot: number;
+  /** Organic per-glyph baseline bounce & micro-tilt energy (0 to 1.0) */
+  baselineBounce: number;
+  /** Measured edge tremor frequency multiplier (0.5 = broad hand sway, 2.2 = fine pen grain) */
+  wobbleFreq: number;
+  /** Measured vertical center-of-mass waist shift (-0.14 to +0.14) */
+  waistShift: number;
+  /** Human-readable gesture classification */
+  gestureTag: string;
+}
+
+export const FLAT_PRESSURE_PROFILE: number[] = [1, 1, 1, 1, 1, 1, 1, 1, 1];
+
+export const DEFAULT_DUCTUS: HandwritingDuctus = {
+  pressureProfile: [...FLAT_PRESSURE_PROFILE],
+  strokeTaper: 0,
+  strokeBow: 0,
+  terminalFlick: 0,
+  strokeOvershoot: 0,
+  baselineBounce: 0,
+  wobbleFreq: 1.0,
+  waistShift: 0,
+  gestureTag: 'Architectural',
+};
+
 export interface ConstructionParams {
   // Proportions & Metrics (in 1000 UPM space)
   weight: number;          // 24 - 165 stem thickness
@@ -20,6 +56,16 @@ export interface ConstructionParams {
   terminalRound: number;   // 0 - 1.0 (0 = sharp cut, 1 = pill rounded)
   inkTrap: number;         // 0 - 1.0 optical notch depth at acute intersections
   overshoot: number;       // 0 - 28 optical overshoot for round shapes
+
+  // Handwriting Ductus & Gesture Transfer (Approach 1)
+  ductusFidelity: number;    // 0 - 1.0 master strength for specimen ductus transfer
+  pressureProfile: number[]; // 9-sample normalized stroke pressure profile from medial axis
+  strokeTaper: number;       // -0.45 (marker dwell) to +0.95 (brush taper)
+  strokeBow: number;         // -0.8 to +0.8 signed spine curvature of stems & bars
+  terminalFlick: number;     // 0 - 1.0 entry/exit hand flick & hook energy
+  strokeOvershoot: number;   // 0 - 1.0 stroke crossing past junctions
+  baselineBounce: number;    // 0 - 1.0 rhythmic per-glyph vertical & angular variation
+  wobbleFreq: number;        // 0.5 - 2.2 hand tremor frequency
 
   // Organic Sketch Character & Spacing
   wobble: number;          // 0 - 1.0 hand-drawn organic edge fidelity
@@ -44,6 +90,14 @@ export const DEFAULT_PARAMS: ConstructionParams = {
   terminalRound: 0.15,
   inkTrap: 0.15,
   overshoot: 14,
+  ductusFidelity: 0.85,
+  pressureProfile: [...FLAT_PRESSURE_PROFILE],
+  strokeTaper: 0,
+  strokeBow: 0,
+  terminalFlick: 0,
+  strokeOvershoot: 0,
+  baselineBounce: 0,
+  wobbleFreq: 1.0,
   wobble: 0.08,
   tracking: 24,
   curveSmoothing: 2.2,
@@ -61,6 +115,8 @@ export interface TypographicDNA {
   measuredSerifBracket: number; // 0 - 1
   measuredRoundness: number;    // 0 - 1
   measuredWobble: number;       // 0 - 1
+  measuredWaistShift: number;   // -0.14 to +0.14
+  ductus: HandwritingDuctus;
   detectedGlyphCount: number;
   confidence: number;           // 0 - 1
   summary: string;
@@ -106,6 +162,10 @@ export interface TracedGlyphData {
   ghostDataUrl: string;
   /** Whether to prefer traced outline over parametric synthesis for this char */
   useTraced: boolean;
+  /** Slant angle (deg) already baked into the traced contours when analyzed */
+  capturedSlant: number;
+  /** Width ratio already baked into the traced contours when analyzed */
+  capturedWidth: number;
 }
 
 export interface SkeletonStroke {

@@ -1,6 +1,10 @@
 import ImageTracer from 'imagetracerjs';
 import polygonClipping from 'polygon-clipping';
 import {
+  aggregateHandwritingDuctus,
+  extractHandwritingDuctus,
+} from './ductusAnalyzer';
+import {
   cleanRing,
   ensureClosedRing,
   ringSignedArea,
@@ -9,6 +13,7 @@ import {
 import { REFERENCE_WIDTH_RATIOS } from './glyphDefinitions';
 import type {
   DetectedBox,
+  HandwritingDuctus,
   MultiPoly,
   SketchMode,
   SketchProcessingOptions,
@@ -90,7 +95,7 @@ function edt1d(f: Float32Array, n: number): Float32Array {
 }
 
 /** Exact 2D Euclidean Distance Transform: returns distance to nearest 0 (background) pixel */
-function computeDistanceTransform(mask: Uint8Array, w: number, h: number): Float32Array {
+export function computeDistanceTransform(mask: Uint8Array, w: number, h: number): Float32Array {
   const INF = 1e9;
   const grid = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) {
@@ -284,6 +289,7 @@ interface GlyphMetricsSample {
   tension: number;
   roundness: number;
   wobble: number;
+  ductus: HandwritingDuctus;
 }
 
 /** Extract Typographic DNA metrics from a single cropped glyph binary mask */
@@ -469,6 +475,9 @@ function analyzeGlyphMaskDNA(
   const irregularity = borderPixels / Math.max(1, expectedPerimeter) - 1.05;
   const wobble = Math.max(0.0, Math.min(0.85, irregularity * 0.55));
 
+  // Extract medial-axis handwriting ductus (pressure profile, spine bow, flick, overshoot, waist)
+  const ductus = extractHandwritingDuctus(mask, edt, w, h, char, stemPx, wobble);
+
   return {
     weightNorm,
     contrast,
@@ -480,6 +489,7 @@ function analyzeGlyphMaskDNA(
     tension,
     roundness,
     wobble,
+    ductus,
   };
 }
 
@@ -820,7 +830,9 @@ export async function analyzeSketchImage(
       rawWidth,
       sourceBBox: { x: box.xMin, y: box.yMin, w: bw, h: bh },
       ghostDataUrl: ghostCanvas.toDataURL('image/png'),
-      useTraced: mode === 'sheet', // In sheet mode default to traced glyphs; in single mode default to unified system (toggleable!)
+      useTraced: true, // Preserve the original uploaded specimen verbatim by default (toggleable to parametric!)
+      capturedSlant: sample.slant,
+      capturedWidth: sample.widthRatio,
     };
   }
 
@@ -840,6 +852,14 @@ export async function analyzeSketchImage(
   const measuredTension = Number(avg((s) => s.tension, 2.35).toFixed(2));
   const measuredRoundness = Number(avg((s) => s.roundness, 0.18).toFixed(2));
   const measuredWobble = Number(avg((s) => s.wobble, 0.1).toFixed(2));
+  const ductus = aggregateHandwritingDuctus(dnaSamples.map((s) => s.ductus));
+  const measuredWaistShift = ductus.waistShift;
+
+  // Anchor traced glyphs to the synced DNA baseline so right after upload they render 100% verbatim
+  for (const tg of Object.values(tracedGlyphs)) {
+    tg.capturedSlant = measuredSlant;
+    tg.capturedWidth = measuredWidth;
+  }
 
   // Generate human-readable typographic classification summary
   const weightTag =
@@ -894,6 +914,8 @@ export async function analyzeSketchImage(
       measuredSerifBracket,
       measuredRoundness,
       measuredWobble,
+      measuredWaistShift,
+      ductus,
       detectedGlyphCount: detectedBoxes.length,
       confidence: detectedBoxes.length > 0 ? Math.min(0.98, 0.72 + dnaSamples.length * 0.04) : 0,
       summary,

@@ -1,4 +1,6 @@
 import {
+  applyDuctusToStroke,
+  applyHandwritingRhythm,
   computeMultiPolyBBox,
   expandStroke,
   multiPolyToSvgPaths,
@@ -562,6 +564,27 @@ export function buildGlyphRecipe(char: string, p: ConstructionParams): GlyphReci
 
     // ========================== LOWERCASE ==========================
     case 'a': {
+      const expressiveHand =
+        (Math.abs(p.strokeBow ?? 0) + (p.terminalFlick ?? 0)) * (p.ductusFidelity ?? 1) > 0.42 &&
+        p.serifLength < 10;
+
+      if (expressiveHand) {
+        // Single-story handwritten 'a' (organic bowl + right stem)
+        const w = WBowl(0.68);
+        const rightX = w - hw;
+        const rx = (w - hw * 2) * 0.52;
+        const ry = (xH + ov * 2) * 0.5 - hBar;
+        const cx = hw + rx;
+        const bowl = sampleSuperellipseArc(cx, xH * 0.5, rx, ry, Math.PI * 0.24, Math.PI * 1.76, ten, 32);
+        return {
+          nominalWidth: w,
+          strokes: [
+            { points: bowl },
+            { points: sampleLine([rightX, xH], [rightX, 0]), endSerif: 'right' },
+          ],
+        };
+      }
+
       const w = W(0.64);
       const rightX = w - hw;
       const bowlTop = xH * 0.54;
@@ -1618,18 +1641,20 @@ export function buildGlyphRecipe(char: string, p: ConstructionParams): GlyphReci
   }
 }
 
-/** Transform a traced sketch glyph using live construction sliders (width, slant, wobble) */
+/** Transform a traced sketch glyph using relative deltas from its captured DNA (preserving 100% verbatim originality) */
 function buildTracedGlyph(
   traced: TracedGlyphData,
   params: ConstructionParams
 ): BuiltGlyph {
   const unicode = traced.char.charCodeAt(0);
-  const slantRad = (params.slant * Math.PI) / 180;
+  // Only apply delta slant & relative width beyond what was already captured in the sketch!
+  const deltaSlant = params.slant - (traced.capturedSlant ?? 0);
+  const slantRad = (deltaSlant * Math.PI) / 180;
   const shear = Math.tan(slantRad);
-  const scaleX = params.width;
+  const scaleX = params.width / Math.max(0.45, traced.capturedWidth ?? 1.0);
   const scaleY = params.capHeight / 700;
 
-  // Apply live width, cap-height, and slant transforms to traced contours
+  // Apply live relative width, cap-height, and delta-slant transforms to traced contours
   const transformed: MultiPoly = traced.contours.map((poly) =>
     poly.map((ring) =>
       ring.map(([x, y]) => {
@@ -1670,7 +1695,7 @@ function buildTracedGlyph(
   };
 }
 
-/** Build a single glyph (either from traced sketch or parametric DNA synthesis) */
+/** Build a single glyph (either verbatim traced specimen or ductus-synthesized sibling) */
 export function buildGlyph(
   char: string,
   params: ConstructionParams,
@@ -1701,23 +1726,47 @@ export function buildGlyph(
   }
 
   const recipe = buildGlyphRecipe(char, params);
-  const allPolys = recipe.strokes.flatMap((stroke) => expandStroke(stroke, params));
+
+  // 1. Apply extracted Handwriting Ductus (spine bow, terminal flicks, junction overshoots) to skeleton strokes
+  const ductusStrokes = recipe.strokes.map((stroke, idx) =>
+    applyDuctusToStroke(stroke, params, unicode * 53 + idx * 19 + 7)
+  );
+
+  // 2. Expand strokes with pressure/taper modulation along arclength
+  const allPolys = ductusStrokes.flatMap((stroke, idx) =>
+    expandStroke(stroke, params, unicode * 53 + idx * 19 + 7)
+  );
   const unified = unionAndFinalize(allPolys, recipe.inkTraps ?? [], params, unicode * 17 + 7);
+
+  // Slant deformed skeleton so it aligns with unified contours before rhythm transform
+  const shear = Math.tan((params.slant * Math.PI) / 180);
+  const slantedSkeleton: SkeletonStroke[] = ductusStrokes.map((s) => ({
+    ...s,
+    points: s.points.map(([x, y]) => [x + y * shear, y] as Vec2),
+  }));
+
+  // 3. Apply per-glyph handwriting rhythm (subtle baseline bounce & micro-tilt)
+  const isPunct = !/^[A-Za-z0-9]$/.test(char);
+  const { multiPoly: rhythmicPoly, skeleton: rhythmicSkeleton } = applyHandwritingRhythm(
+    unified,
+    slantedSkeleton,
+    params,
+    unicode * 97 + 13,
+    isPunct ? 0.35 : 1.0
+  );
 
   const baseSB = Math.max(14, 42 + params.tracking * 0.5 + params.serifLength * 0.15);
   const lsbTarget = baseSB * (recipe.lsbScale ?? 1.0);
   const rsbTarget = baseSB * (recipe.rsbScale ?? 1.0);
 
-  const rawBBox = computeMultiPolyBBox(unified);
+  const rawBBox = computeMultiPolyBBox(rhythmicPoly);
   const shiftX = lsbTarget - rawBBox.xMin;
-  const shifted = translateMultiPoly(unified, shiftX, 0);
+  const shifted = translateMultiPoly(rhythmicPoly, shiftX, 0);
   const bbox = computeMultiPolyBBox(shifted);
 
-  // Also shift & slant skeleton strokes so blueprint overlay lines up accurately
-  const shear = Math.tan((params.slant * Math.PI) / 180);
-  const shiftedSkeleton: SkeletonStroke[] = recipe.strokes.map((s) => ({
+  const shiftedSkeleton: SkeletonStroke[] = rhythmicSkeleton.map((s) => ({
     ...s,
-    points: s.points.map(([x, y]) => [x + y * shear + shiftX, y] as Vec2),
+    points: s.points.map(([x, y]) => [x + shiftX, y] as Vec2),
   }));
 
   const { fontYUp, screenYDown } = multiPolyToSvgPaths(shifted, params.curveSmoothing);
